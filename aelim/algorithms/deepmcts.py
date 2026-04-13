@@ -148,7 +148,7 @@ class MCTSAgent(CombinerAgent):
         max_depth, mean_depth = 0, 0
         n_mcts = 0
         # print(self.root.state.matrix)
-        for _ in range(50):
+        for _ in range(self.search_depth):
             # print(f"Serach Iteration {_}")
             n_mcts += 1
             mcts_state: MCTSAgent.MCTSState = self.root  # reset to root for new trace

@@ -2,7 +2,6 @@ import os
 import logging
 import argparse
 
-import wandb
 import torch
 import numpy as np
 from tqdm import tqdm
@@ -13,7 +12,11 @@ from .algorithms.deepmcts import MCTSAgent
 from .models.graph_dual import GraphDualModel
 from .memory.list import MemorySimple
 from .engine import test_step_colmd, train_step, test_step_base, test_step_export
-from .visualizers.greedy_schedulers import cirq_routing, qiskit_routing, tket_routing
+
+try:
+    import wandb
+except Exception:
+    wandb = None
 
 logging.basicConfig(level=logging.DEBUG)
 
@@ -32,9 +35,12 @@ if __name__ == '__main__':
     parser.add_argument('--search', default=200, type=int,
                         help='Number of iterations to search for before making a move.')
     args = parser.parse_args()
+    if args.wandb and wandb is None:
+        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     n, m = 500, 500
     sparsity = 0.94
+    export_dir = "outputs_mcts_suite_sparse"
 
     train_iters = args.iterations
     test_iters = 100
@@ -50,6 +56,7 @@ if __name__ == '__main__':
     if args.wandb:
         wandb.init(project='alpha-elim',
                    name='colmd_comparison_n', save_code=False)
+    os.makedirs("results", exist_ok=True)
     save_path = f"results/{n}_{m}_{sparsity}_weights.h5"
     # print(os.path.exists(save_path))
     if os.path.exists(save_path):
@@ -93,7 +100,7 @@ if __name__ == '__main__':
         print(f"Better in {count}/{test_iters}")
     elif args.dataset == "colmd":
         # test_folder = f'test/test_set_colmd_{n}_{n}_{sparsity}/'
-        test_folder = f'test/test_set_colmd/'
+        test_folder = 'create_test/test_set_colmd'
         for file in os.scandir(test_folder):
             # print(file)
             data = sio.loadmat(file)
@@ -124,9 +131,10 @@ if __name__ == '__main__':
             print("=========================")
 
     elif args.dataset == "export":
+        os.makedirs(export_dir, exist_ok=True)
 
         for i in range(test_iters):
-            export_path = f"../test_output_aelim/{i}.mat"
+            export_path = os.path.join(export_dir, f"{i}.mat")
             matrix = np.random.random((n, m))
             matrix[matrix < sparsity] = 0
 
@@ -140,10 +148,11 @@ if __name__ == '__main__':
                 export_path, {'matrix': csc_matrix(matrix), 'P_mcts': P})
 
     elif args.dataset == "mmexport":
+        os.makedirs(export_dir, exist_ok=True)
 
         test_folder = f'./suite_sparse/'
         for file in os.scandir(test_folder):
-            export_path = f"../test_output_aelim/{file.name}.mat"
+            export_path = os.path.join(export_dir, file.name)
             # print(file)
             try:
                 data = sio.loadmat(file)

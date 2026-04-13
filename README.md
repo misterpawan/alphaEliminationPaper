@@ -1,138 +1,266 @@
-# Alpha Elimination: Learning to Reduce Fill-In in Sparse LU
+# Alpha Elimination
 
-Reduce fill-in during sparse matrix factorization using a deep-RL approach that couples a neural policy with Monte-Carlo Tree Search (MCTS). The method learns a reordering policy that selects elimination rows/columns to minimize the number of nonzeros created during LU, improving both runtime and memory footprint compared to classic heuristics like AMD/RCM/COLAMD/METIS.
+Research code for **Alpha Elimination: Using Deep Reinforcement Learning to Reduce Fill-In during Sparse Matrix Decomposition**.
 
-> Paper: **Alpha Elimination: Using Deep Reinforcement Learning to Reduce Fill-In during Sparse Matrix Decomposition** (Dasgupta & Kumar, 2023). arXiv:2310.09852.
+The core idea is to learn elimination orderings for sparse LU factorization with a neural policy guided by Monte Carlo Tree Search (MCTS), then compare the resulting fill-in against classical reorderings such as `colamd`, `symamd`, and `symrcm`.
 
----
+## Status
 
-## Table of Contents
+This repository is a research snapshot, not a polished package release.
 
-- [Highlights](#highlights)
-- [Repository Structure](#repository-structure)
-- [Installation](#installation)
-- [Quickstart](#quickstart)
-- [Reproducing Paper Results](#reproducing-paper-results)
-- [Datasets](#datasets)
-- [Configuration](#configuration)
-- [Evaluation Metrics](#evaluation-metrics)
-- [Baselines](#baselines)
-- [Results (Expected)](#results-expected)
-- [Cite](#cite)
-- [License](#license)
+- The runnable code for this paper lives under [`aelim/`](aelim).
+- The MATLAB/Octave-side comparison script is [`analyze.m`](analyze.m).
+- The bundled test data in [`create_test/test_set_colmd/`](create_test/test_set_colmd) is a small synthetic smoke-test set.
+- `setup.py` and `requirements.txt` still contain stale metadata from an older project and should not be treated as the authoritative setup instructions for this repository.
 
----
+## Repository Layout
 
-## Highlights
+- [`aelim/__main__.py`](aelim/__main__.py): main Python entrypoint.
+- [`aelim/algorithms/deepmcts.py`](aelim/algorithms/deepmcts.py): MCTS agent.
+- [`aelim/models/graph_dual.py`](aelim/models/graph_dual.py): neural policy/value model.
+- [`aelim/engine.py`](aelim/engine.py): train/eval/export helpers.
+- [`create_test/gen_mat.m`](create_test/gen_mat.m): MATLAB generator for synthetic matrices with a `colamd` reference ordering.
+- [`create_test/test_set_colmd/`](create_test/test_set_colmd): 100 bundled `.mat` files, each containing:
+  - `S`: sparse matrix
+  - `P`: MATLAB `colamd` permutation
+- [`analyze.m`](analyze.m): MATLAB script to compare naive LU, MCTS, ColAMD, SymAMD, and SymRCM.
 
-- **Problem**: Fill-in minimization in sparse LU via row/column elimination ordering (NP-hard).  
-- **Approach**: Single-agent RL with **MCTS + neural policy/value** to select the next elimination choice.  
-- **Outcome**: Fewer nonzeros in \(L\) and \(U\) vs. popular heuristics, with comparable wall-clock.  
+## Minimal Python Setup
 
+Verified locally with `Python 3.12.3`.
 
-## Installation
-
-Tested on Python 3.9+.
+The main code path used in this repo needs:
 
 ```bash
-git clone https://github.com/misterpawan/alphaEliminationPaper.git
-cd alphaEliminationPaper
-
-# (Recommended) create a virtual environment
-python -m venv .venv
-source .venv/bin/activate   # on Windows: .venv\Scripts\activate
-
-pip install --upgrade pip
-pip install -r requirements.txt
+python3 -m pip install numpy scipy torch tqdm matplotlib
 ```
 
-If you use GPU acceleration for the factorization backends or PyTorch, ensure the matching CUDA toolkit is installed.
+Optional:
 
----
+- `wandb` only if you want experiment logging. The code now treats it as optional.
 
-## Quickstart
+Notes:
 
-### 1) Test on toy matrices
+- The local environment used for verification had a broken `wandb` install on Python 3.12. The repository now runs without `wandb` unless `--wandb` is explicitly requested.
+- `octave` was not installed in the verification environment, so [`analyze.m`](analyze.m) was not executed here.
 
+## Verified Locally
 
+These checks were run in this checkout on **2026-04-13**.
 
-### 2) Evaluate vs. baselines
+### Basic package checks
 
+- `python3 -m aelim --help` works.
+- `python3 -c "import aelim"` works.
+- `--search` now actually controls the MCTS rollout count. Before this fix, the code always used a hardcoded `50`.
+- Export commands now write into `outputs_mcts_suite_sparse/`, which matches the path expected by [`analyze.m`](analyze.m).
+- Training now creates `results/` automatically before saving weights.
 
+### Seeded training/export smoke test
 
-### 3) Plot results
+I ran the core stack directly on a seeded `15x15` synthetic matrix:
 
+- `train_step(...)` completed successfully.
+- A weights file was written successfully.
+- `test_step_export(...)` returned a `15x15` sparse permutation matrix.
+- `test_step_base(...)` returned `-1` on that untrained smoke-test model, which is acceptable for a smoke test because this only validates execution, not benchmark quality.
 
+### Bundled `test_set_colmd` smoke test
 
----
+All 100 bundled matrices are `15x15`.
 
-## Reproducing Paper Results
+Using a seeded untrained model with `search_depth=10`, I ran a quick evaluation on the first few matrices that factorized successfully under SciPy `splu`:
 
-1. **Fetch matrices** (e.g., SuiteSparse selection used in the paper):
+| Matrix | Input nnz | ColAMD total nnz(L+U) | MCTS total nnz(L+U) | Naive total nnz(L+U) |
+| --- | ---: | ---: | ---: | ---: |
+| `1.mat` | 68 | 118 | 120 | 126 |
+| `10.mat` | 68 | 140 | 111 | 143 |
+| `100.mat` | 68 | 122 | 105 | 152 |
+| `11.mat` | 68 | 129 | 110 | 160 |
+| `14.mat` | 68 | 134 | 120 | 158 |
+
+Summary for those 5 successful smoke-test cases:
+
+- MCTS beat naive LU on all 5.
+- MCTS beat ColAMD on 4 of 5.
+- Average `nnz(L+U)`:
+  - Naive: `147.8`
+  - ColAMD: `128.6`
+  - MCTS: `113.2`
+- Relative to those 5 matrices, MCTS reduced total fill-in by:
+  - `23.41%` vs naive LU
+  - `11.98%` vs ColAMD
+
+Observed caveat:
+
+- `12.mat` and `13.mat` raised `RuntimeError: Factor is exactly singular` in SciPy `splu`, so they were excluded from the quick summary above.
+
+## Quick Smoke Test Command
+
+If you want to repeat a minimal local execution check without running the large paper workflow, this is the shortest useful test:
 
 ```bash
-python scripts/prepare_data.py --suite suitesparse --out data/suitesparse
+python3 - <<'PY'
+import os
+import tempfile
+import numpy as np
+import torch
+
+from aelim.models.graph_dual import GraphDualModel
+from aelim.memory.list import MemorySimple
+from aelim.algorithms.deepmcts import MCTSAgent
+from aelim.engine import train_step, test_step_base, test_step_export
+
+np.random.seed(1)
+torch.manual_seed(1)
+
+n = 15
+matrix = np.random.random((n, n))
+matrix[matrix < 0.7] = 0
+matrix += np.eye(n)
+
+model = GraphDualModel([n + 1, n], True)
+agent = MCTSAgent(model, MemorySimple(0), search_depth=10)
+
+save_path = os.path.join(tempfile.gettempdir(), "alpha_elim_smoke_weights.h5")
+
+print("train_step:", train_step(matrix.copy(), save_path, agent, use_wandb=False, train_model=True))
+print("test_step_base diff:", test_step_base(matrix.copy(), agent, use_wandb=False))
+P = test_step_export(matrix.copy(), agent, use_wandb=False)
+print("export:", P.shape, "nnz =", P.nnz)
+
+os.remove(save_path)
+PY
 ```
 
-2. **Train**:
+## Reproducing The Paper Workflow
 
+This repository does **not** contain everything needed to regenerate the paper tables from scratch. The missing pieces are listed below. With those artifacts added, the workflow is:
 
+### 1. Train or provide weights
 
-3. **Evaluate** (on held-out matrices):
+The Python entrypoint trains on synthetic `500x500` random matrices with sparsity `0.94` and saves weights to:
 
-
-
-> Tip: For determinism, set seeds in the config and export `OMP_NUM_THREADS=1`.
-
----
-
-## Datasets
-
-- **SuiteSparse Matrix Collection** (recommended): real-world sparse matrices across domains.  
-  Use `scripts/prepare_data.py` or provide your own matrix list in Matrix Market (`.mtx`) or CSR/COO NumPy formats.
-- **Toy matrices**: small synthetic instances in `data/toy/` for quick checks.
-
----
-
-## Configuration
-
----
-
-## Evaluation Metrics
-
-For a matrix \(A\) and elimination order \(\pi\):
-
-- **Fill-in (nnz)**: \( \text{nnz}(L)+\text{nnz}(U) \) (excluding diagonal if desired).
-- **Fill-ratio**: \( \frac{\text{nnz}(L)+\text{nnz}(U)}{\text{nnz}(A)} \).
-- **Runtime**: ordering time + factorization time.
-- **Memory proxy**: peak nnz during factorization / bytes allocated (if backend exposes it).
-
----
-
-## Baselines
-
-We compare the learned ordering to common heuristics (as available in your sparse library):
-
-- **AMD** (Approximate Minimum Degree)  
-- **RCM** (Reverse Cuthill–McKee)  
-- **COLAMD/CAMD**  
-- **METIS** (graph partitioning based)
-
-Enable/disable in `configs/baselines.yaml` or via CLI flags like `--baselines AMD RCM`. (Backend requirements vary by platform.)
-
----
-
-## Results (Expected)
-
-Empirically, the learned policy reduces fill-in (total nnz in \(L+U\)) versus standard heuristics, often with similar wall-clock cost when amortized. See the paper for quantitative tables and ablations on search depth, number of MCTS simulations, and network capacity.
-
----
-
-## Cite
-
-If you use this code or build on the idea, please cite:
-
+```text
+results/500_500_0.94_weights.h5
 ```
+
+Example:
+
+```bash
+python3 -m aelim --train --iterations 300
+```
+
+Notes:
+
+- The matrix size and sparsity are currently hardcoded in [`aelim/__main__.py`](aelim/__main__.py).
+- The paper states that for `N = 500`, training for `100` iterations took about `27.7` hours on the authors' machine.
+
+### 2. Put SuiteSparse matrices in `suite_sparse/`
+
+The `mmexport` path expects SuiteSparse `.mat` files in:
+
+```text
+suite_sparse/
+```
+
+The loader in [`aelim/__main__.py`](aelim/__main__.py) expects the MATLAB file structure used by SuiteSparse Matrix Collection exports, specifically a `Problem` field from which the sparse matrix is extracted.
+
+### 3. Export MCTS permutations for those matrices
+
+```bash
+python3 -m aelim --dataset mmexport --iterations 0 --search 200
+```
+
+This writes `.mat` files to:
+
+```text
+outputs_mcts_suite_sparse/
+```
+
+Each exported file contains:
+
+- `matrix`
+- `P_mcts`
+
+### 4. Run MATLAB comparison
+
+Open [`analyze.m`](analyze.m), select the exported matrix file you want to inspect, and run the script in MATLAB.
+
+The script compares:
+
+- Naive LU
+- MCTS ordering
+- ColAMD
+- SymRCM
+- SymAMD
+
+and reports:
+
+- `nnz(matrix)`
+- factorization times
+- total `nnz(L) + nnz(U)` after each ordering
+
+## What Is Missing For Full Reproduction
+
+These items are required to fully regenerate the paper-scale tables, but are not bundled in this checkout:
+
+- The SuiteSparse matrices used for the final benchmark.
+- Pretrained weights from the paper run.
+- A fully scripted end-to-end evaluation pipeline from SuiteSparse download to final tables.
+- A verified MATLAB runtime in this environment.
+
+Because of that, the large benchmark table below should be treated as **paper-reported results**, not as results re-executed in this workspace.
+
+## Paper-Reported Results
+
+The following numbers are transcribed from the paper source and are the main benchmark table for total fill-in after LU:
+
+| Matrix | Naive LU | ColAMD | SymAMD | SymRCM | Alpha Elimination |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `west0479` | 16358 | 4475 | 4510 | 4352 | **3592** |
+| `mbeause` | 166577 | 126077 | NA | NA | **94859** |
+| `tomography` | 108444 | 41982 | NA | NA | **35690** |
+| `Trefethen_500` | 169618 | 150344 | 153170 | 119672 | **94632** |
+| `olm500` | 3984 | **3070** | **3070** | **3070** | **3070** |
+| `Erdos991` | 61857 | 4255 | 4287 | 4372 | **3584** |
+| `rbsb480` | 192928 | 63783 | NA | NA | **55185** |
+| `ex27` | 122464 | 104292 | NA | NA | **63948** |
+| `m_t1` | 9789931 | 9318461 | 8540363 | 8185236 | **7398266** |
+| `Emilia_923` | 5.67E08 | 4.49E08 | 4.29E08 | 4.56E08 | **3.9E08** |
+| `tx2010` | 1.48E10 | 3.83E09 | 2.34E09 | 2.44E09 | **1.3E09** |
+| `boneS10` | 3.98E08 | 1.89E08 | NA | NA | **1.1E08** |
+| `PFlow_742` | 1.98E08 | 9.20E07 | 8.43E07 | 8.92E07 | **8.3E07** |
+| `Hardesty1` | 6.03E08 | 5.91E08 | 5.90E08 | 5.92E08 | **4.9E08** |
+| `vas_stokes_4M` | 1.35E09 | 8.71E08 | NA | NA | **5.9E08** |
+| `stokes` | 9.78E10 | 6.42E10 | NA | NA | **3.9E10** |
+
+Paper summary claims from the manuscript:
+
+- Up to `61.5%` fewer non-zeros than naive LU on large matrices.
+- Up to `39.9%` fewer non-zeros than the best heuristic baselines.
+
+The paper also reports the following LU-time comparisons after reordering on representative matrices:
+
+| Matrix | Naive LU (s) | ColAMD (s) | SymAMD (s) | SymRCM (s) | Alpha Elimination (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mbeause` | 0.0326 | 0.0319 | NA | NA | **0.0302** |
+| `tomography` | 0.0425 | 0.0394 | NA | NA | **0.0286** |
+| `Trefethen_500` | 0.0498 | 0.0419 | 0.0392 | 0.0347 | **0.0302** |
+| `m_t1` | 5.8790 | 4.7894 | 4.1321 | 3.7031 | **3.2820** |
+| `tx2010` | 24.3018 | 15.7040 | 14.5840 | 15.6194 | **12.9365** |
+
+## Caveats
+
+- The synthetic COLAMD smoke-test set currently bundled in the repo contains `15x15` matrices.
+- The CLI still hardcodes the training matrix size to `500x500`.
+- Some bundled test matrices are singular under SciPy `splu`.
+- Baseline comparisons in the paper were done in MATLAB.
+- `wandb` is optional and should be considered external logging, not a core dependency.
+
+## Citation
+
+```bibtex
 @article{dasgupta2023alphaelimination,
   title   = {Alpha Elimination: Using Deep Reinforcement Learning to Reduce Fill-In during Sparse Matrix Decomposition},
   author  = {Arpan Dasgupta and Pawan Kumar},
@@ -141,16 +269,8 @@ If you use this code or build on the idea, please cite:
 }
 ```
 
-arXiv: https://arxiv.org/abs/2310.09852
-
----
+Paper: <https://arxiv.org/abs/2310.09852>
 
 ## License
 
-This project is for research and educational use. If you add a license file (e.g., MIT/BSD/GPL), mention it here.
-
----
-
-### Acknowledgments
-
-We thank the sparse linear algebra and RL communities for open tools and datasets, including SuiteSparse and standard sparse ordering baselines referenced above.
+See [`LICENSE`](LICENSE).

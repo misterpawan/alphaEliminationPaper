@@ -4,10 +4,14 @@ import os
 import numpy as np
 import tqdm
 import torch
-import wandb
 from scipy.sparse.linalg import splu
 from scipy.sparse import csc_matrix
 import time as time_lib
+
+try:
+    import wandb
+except Exception:
+    wandb = None
 
 from .metas import CombinerAgent
 from .environment.env import step
@@ -17,6 +21,8 @@ from .environment.state import MatrixState
 def train_step(matrix, save_path, agent=CombinerAgent,
                #    training_steps=100000,
                use_wandb=False, train_model=True):
+    if use_wandb and wandb is None:
+        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     # os.makedirs("./test/test_results", exist_ok=True)
     state = MatrixState(matrix)
@@ -59,6 +65,8 @@ def train_step(matrix, save_path, agent=CombinerAgent,
 
 def test_step_base(matrix, agent=CombinerAgent,
                    use_wandb=False):
+    if use_wandb and wandb is None:
+        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     state_naive = MatrixState(deepcopy(matrix))
     state = MatrixState(matrix)
@@ -89,6 +97,8 @@ def test_step_base(matrix, agent=CombinerAgent,
 
 def test_step_colmd(matrix, P, agent=CombinerAgent,
                     use_wandb=False):
+    if use_wandb and wandb is None:
+        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     # os.makedirs("./test/test_results", exist_ok=True)
     state_naive = MatrixState(deepcopy(matrix))
@@ -140,6 +150,8 @@ def test_step_colmd(matrix, P, agent=CombinerAgent,
 
 def test_step_export(matrix, agent=CombinerAgent,
                      use_wandb=False):
+    if use_wandb and wandb is None:
+        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     state = MatrixState(matrix)
     num_actions = min(state.dimensions[0], state.dimensions[1])
