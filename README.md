@@ -1,6 +1,6 @@
 # Alpha Elimination
 
-Research code for **Alpha Elimination: Using Deep Reinforcement Learning to Reduce Fill-In during Sparse Matrix Decomposition**.
+Research code for **Alpha Elimination: Using Deep Reinforcement Learning to Reduce Fill-In during Sparse Matrix Decomposition, ECML 2022, Paper: <https://arxiv.org/abs/2310.09852>**.
 
 The core idea is to learn elimination orderings for sparse LU factorization with a neural policy guided by Monte Carlo Tree Search (MCTS), then compare the resulting fill-in against classical reorderings such as `colamd`, `symamd`, and `symrcm`.
 
