@@ -5,8 +5,10 @@ Research code for **Alpha Elimination: Using Deep Reinforcement Learning to Redu
 The core idea is to learn elimination orderings for sparse LU factorization with a neural policy guided by Monte Carlo Tree Search (MCTS), then compare the resulting fill-in against classical reorderings such as `colamd`, `symamd`, and `symrcm`.
 
 # Authors
-Arpan Dasgupta (primary), Google Deep Mind, Bangalore
-Pawan Kumar, IIIT-Hyderabad
+
+- Arpan Dasgupta (primary), Google Deep Mind, Bangalore
+
+- Pawan Kumar, IIIT-Hyderabad
 
 ## Status
 
