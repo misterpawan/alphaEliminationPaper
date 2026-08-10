@@ -7,7 +7,6 @@ The core idea is to learn elimination orderings for sparse LU factorization with
 # Authors
 
 - Arpan Dasgupta (primary), Google Deep Mind, Bangalore
-
 - Pawan Kumar, IIIT-Hyderabad
 
 ## Status
