@@ -13,11 +13,6 @@ from .models.graph_dual import GraphDualModel
 from .memory.list import MemorySimple
 from .engine import test_step_colmd, train_step, test_step_base, test_step_export
 
-try:
-    import wandb
-except Exception:
-    wandb = None
-
 logging.basicConfig(level=logging.DEBUG)
 
 
@@ -30,13 +25,9 @@ if __name__ == '__main__':
                         help='Number of iterations to train for on generated matrices.')
     parser.add_argument('--train', action='store_const', default=False, const=True,
                         help='Whether the training loop should be run or just evaluation.')
-    parser.add_argument('--wandb', action='store_const', default=False, const=True,
-                        help='Whether to use WandB to log the results of experiments.')
     parser.add_argument('--search', default=200, type=int,
                         help='Number of iterations to search for before making a move.')
     args = parser.parse_args()
-    if args.wandb and wandb is None:
-        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
 
     n, m = 500, 500
     sparsity = 0.94
@@ -52,10 +43,6 @@ if __name__ == '__main__':
     memory = MemorySimple(0)
     agent = MCTSAgent(model, memory, search_depth=args.search)
 
-    # Other preferences
-    if args.wandb:
-        wandb.init(project='alpha-elim',
-                   name='colmd_comparison_n', save_code=False)
     os.makedirs("results", exist_ok=True)
     save_path = f"results/{n}_{m}_{sparsity}_weights.h5"
     # print(os.path.exists(save_path))
@@ -72,8 +59,7 @@ if __name__ == '__main__':
         # print(f"Matrix -")
         # print(matrix)
 
-        train_step(matrix, save_path, agent,
-                   use_wandb=args.wandb, train_model=args.train)
+        train_step(matrix, save_path, agent, train_model=args.train)
 
     if args.dataset == "base":
         count = 0
@@ -88,10 +74,7 @@ if __name__ == '__main__':
             #     fin_mat[n-1-matrix.shape[0]:n, n-1-matrix.shape[0]:n] = matrix
             #     matrix = fin_mat
 
-            diff = test_step_base(
-                matrix, agent, use_wandb=args.wandb)
-            if args.wandb:
-                wandb.log({'Test Diff (higher better)': diff})
+            diff = test_step_base(matrix, agent)
             print('Test Diff (higher better)', diff)
             # P_mat = np.eye(n, m)
             # test_step_special(matrix, P_mat, agent)

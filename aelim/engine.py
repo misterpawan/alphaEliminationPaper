@@ -8,33 +8,21 @@ from scipy.sparse.linalg import splu
 from scipy.sparse import csc_matrix
 import time as time_lib
 
-try:
-    import wandb
-except Exception:
-    wandb = None
-
 from .metas import CombinerAgent
 from .environment.env import step
 from .environment.state import MatrixState
 
 
-def train_step(matrix, save_path, agent=CombinerAgent,
-               #    training_steps=100000,
-               use_wandb=False, train_model=True):
-    if use_wandb and wandb is None:
-        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
-
+def train_step(matrix, save_path, agent=CombinerAgent, *, train_model=True):
     # os.makedirs("./test/test_results", exist_ok=True)
     state = MatrixState(matrix)
     # solution_start, solution_moments = np.array(state.node_to_qubit), []
     # progress_bar = tqdm.tqdm(total=len(list(circuit.cirq.all_operations())))
 
-    # state, total_reward, done, debugging_output = step(
     #     np.full(len(state.device.edges), False), state)
     # progress_bar.update(len(debugging_output.cnots))
     # solution_moments.append(debugging_output)
     # progress_bar.set_description(episode_name)
-    total_reward = 0
 
     for time in range(1, min(state.dimensions[0], state.dimensions[1])):
         # print(f"Time Step {time} of MCTS")
@@ -42,32 +30,20 @@ def train_step(matrix, save_path, agent=CombinerAgent,
         action = agent.act(state)
         # print("Action at step -", action)
         next_state, reward, done, debugging_output = step(action, state)
-        total_reward += reward
         state = next_state
         # print(state.matrix)
 
         if done:
             if train_model:
-                loss_v, loss_p = agent.replay()
-                if use_wandb:
-                    wandb.log(
-                        {'Value Loss': loss_v, 'Policy Loss': loss_p, 'Reward': total_reward})
-                torch.save(agent.model.state_dict(),
-                           save_path)
-            if use_wandb:
-                wandb.log({
-                    'Steps Taken': time})
+                agent.replay()
+                torch.save(agent.model.state_dict(), save_path)
             return True
 
     print("Did not work!!")
     return False
 
 
-def test_step_base(matrix, agent=CombinerAgent,
-                   use_wandb=False):
-    if use_wandb and wandb is None:
-        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
-
+def test_step_base(matrix, agent=CombinerAgent):
     state_naive = MatrixState(deepcopy(matrix))
     state = MatrixState(matrix)
     num_actions = min(state.dimensions[0], state.dimensions[1])
@@ -95,11 +71,7 @@ def test_step_base(matrix, agent=CombinerAgent,
     return np.count_nonzero(state_naive.matrix) - np.count_nonzero(state.matrix)
 
 
-def test_step_colmd(matrix, P, agent=CombinerAgent,
-                    use_wandb=False):
-    if use_wandb and wandb is None:
-        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
-
+def test_step_colmd(matrix, P, agent=CombinerAgent):
     # os.makedirs("./test/test_results", exist_ok=True)
     state_naive = MatrixState(deepcopy(matrix))
     state = MatrixState(matrix)
@@ -119,9 +91,6 @@ def test_step_colmd(matrix, P, agent=CombinerAgent,
         P_mcts[[time-1, chosen_act]] = P_mcts[[chosen_act, time-1]]
 
         if done:
-            if use_wandb:
-                wandb.log({
-                    'Steps Taken': time})
             break
 
     end_time = time_lib.time()
@@ -148,11 +117,7 @@ def test_step_colmd(matrix, P, agent=CombinerAgent,
         return False
 
 
-def test_step_export(matrix, agent=CombinerAgent,
-                     use_wandb=False):
-    if use_wandb and wandb is None:
-        raise RuntimeError("wandb logging was requested, but wandb could not be imported.")
-
+def test_step_export(matrix, agent=CombinerAgent):
     state = MatrixState(matrix)
     num_actions = min(state.dimensions[0], state.dimensions[1])
 

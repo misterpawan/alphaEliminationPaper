@@ -40,14 +40,7 @@ The main code path used in this repo needs:
 python3 -m pip install -r requirements.txt
 ```
 
-Optional:
-
-- For experiment logging with `--wandb`, install `wandb` and authenticate with `wandb login` or set `WANDB_API_KEY`.
-
-Notes:
-
-- The local environment used for verification had a broken `wandb` install on Python 3.12. The repository now runs without `wandb` unless `--wandb` is explicitly requested.
-- `octave` was not installed in the verification environment, so [`analyze.m`](analyze.m) was not executed here.
+`octave` was not installed in the verification environment, so [`analyze.m`](analyze.m) was not executed here.
 
 ## Verified Locally
 
@@ -129,9 +122,9 @@ agent = MCTSAgent(model, MemorySimple(0), search_depth=10)
 
 save_path = os.path.join(tempfile.gettempdir(), "alpha_elim_smoke_weights.h5")
 
-print("train_step:", train_step(matrix.copy(), save_path, agent, use_wandb=False, train_model=True))
-print("test_step_base diff:", test_step_base(matrix.copy(), agent, use_wandb=False))
-P = test_step_export(matrix.copy(), agent, use_wandb=False)
+print("train_step:", train_step(matrix.copy(), save_path, agent, train_model=True))
+print("test_step_base diff:", test_step_base(matrix.copy(), agent))
+P = test_step_export(matrix.copy(), agent)
 print("export:", P.shape, "nnz =", P.nnz)
 
 os.remove(save_path)
@@ -261,7 +254,6 @@ The paper also reports the following LU-time comparisons after reordering on rep
 - The CLI still hardcodes the training matrix size to `500x500`.
 - Some bundled test matrices are singular under SciPy `splu`.
 - Baseline comparisons in the paper were done in MATLAB.
-- `wandb` is optional and should be considered external logging, not a core dependency.
 
 ## Citation
 
