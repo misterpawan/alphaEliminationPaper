@@ -60,7 +60,7 @@ if __name__ == '__main__':
     save_path = f"results/{n}_{m}_{sparsity}_weights.h5"
     # print(os.path.exists(save_path))
     if os.path.exists(save_path):
-        model.load_state_dict(torch.load(save_path))
+        model.load_state_dict(torch.load(save_path, weights_only=True))
 
     # Run on diff matrices
 

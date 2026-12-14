@@ -16,7 +16,7 @@ This repository is a research snapshot, not a polished package release.
 - The runnable code for this paper lives under [`aelim/`](aelim).
 - The MATLAB/Octave-side comparison script is [`analyze.m`](analyze.m).
 - The bundled test data in [`create_test/test_set_colmd/`](create_test/test_set_colmd) is a small synthetic smoke-test set.
-- `setup.py` and `requirements.txt` still contain stale metadata from an older project and should not be treated as the authoritative setup instructions for this repository.
+- Use `requirements.txt` for the main Python workflow. `setup.py` still contains metadata from an older project.
 
 ## Repository Layout
 
@@ -32,17 +32,17 @@ This repository is a research snapshot, not a polished package release.
 
 ## Minimal Python Setup
 
-Verified locally with `Python 3.12.3`.
+Torch 2.15.0 requires Python 3.11 or newer. Verified locally with Python 3.12.3.
 
 The main code path used in this repo needs:
 
 ```bash
-python3 -m pip install numpy scipy torch tqdm matplotlib
+python3 -m pip install -r requirements.txt
 ```
 
 Optional:
 
-- `wandb` only if you want experiment logging. The code now treats it as optional.
+- For experiment logging with `--wandb`, install `wandb` and authenticate with `wandb login` or set `WANDB_API_KEY`.
 
 Notes:
 
