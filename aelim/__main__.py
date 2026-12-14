@@ -1,166 +1,111 @@
-import os
-import logging
 import argparse
+from pathlib import Path
 
-import torch
 import numpy as np
-from tqdm import tqdm
 import scipy.io as sio
 from scipy.sparse import csc_matrix
+from scipy.sparse.csgraph import structural_rank
+import torch
+from tqdm import tqdm
 
 from .algorithms.deepmcts import MCTSAgent
-from .models.graph_dual import GraphDualModel
+from .engine import test_step_colmd, test_step_base, test_step_export, train_step
 from .memory.list import MemorySimple
-from .engine import test_step_colmd, train_step, test_step_base, test_step_export
-
-logging.basicConfig(level=logging.DEBUG)
+from .models.graph_dual import GraphDualModel
 
 
-if __name__ == '__main__':
+def pad_matrix(matrix, size):
+    """Keep smaller matrices in the bottom-right block of the model input."""
+    rows, cols = matrix.shape
+    if rows != cols or rows > size:
+        raise ValueError(f"Expected a square matrix of order at most {size}, got {matrix.shape}")
+    if rows == size:
+        return matrix
+    padded = np.eye(size)
+    padded[-rows:, -cols:] = matrix
+    return padded
 
-    parser = argparse.ArgumentParser(description='Process some integers.')
-    parser.add_argument('--dataset', default="base",
-                        help='Choose training and test dataset from small, large, full, random')
-    parser.add_argument('--iterations', default=100, type=int,
-                        help='Number of iterations to train for on generated matrices.')
-    parser.add_argument('--train', action='store_const', default=False, const=True,
-                        help='Whether the training loop should be run or just evaluation.')
-    parser.add_argument('--search', default=200, type=int,
-                        help='Number of iterations to search for before making a move.')
+
+def export_matrix(path, matrix, agent):
+    permutation = test_step_export(matrix, agent)
+    sio.savemat(path, {"matrix": csc_matrix(matrix), "P_mcts": permutation})
+    print(f"Saved {path} ({np.count_nonzero(matrix)} nonzeros)")
+    agent.memory.clear()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train and evaluate sparse matrix pivot orderings.")
+    parser.add_argument("--dataset", default="base", choices=("base", "colmd", "export", "mmexport"))
+    parser.add_argument("--iterations", default=100, type=int,
+                        help="Synthetic iterations before evaluation. Set to 0 for evaluation only.")
+    parser.add_argument("--train", action="store_true", help="Update and save the model.")
+    parser.add_argument("--search", default=200, type=int, help="MCTS simulations per move.")
+    parser.add_argument("--seed", type=int, help="Seed NumPy and PyTorch for repeatable runs.")
     args = parser.parse_args()
+    if args.search < 1 or args.iterations < 0:
+        parser.error("--search must be positive and --iterations must be nonnegative")
+    if args.seed is not None:
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
 
-    n, m = 500, 500
-    sparsity = 0.94
-    export_dir = "outputs_mcts_suite_sparse"
-
-    train_iters = args.iterations
+    n = 500
+    threshold = 0.94
     test_iters = 100
-
-    matrix_dims = [n, m]
-    input_dims = [n + 1, m]
-
-    model = GraphDualModel(input_dims, True)
-    memory = MemorySimple(0)
-    agent = MCTSAgent(model, memory, search_depth=args.search)
-
-    os.makedirs("results", exist_ok=True)
-    save_path = f"results/{n}_{m}_{sparsity}_weights.h5"
-    # print(os.path.exists(save_path))
-    if os.path.exists(save_path):
+    model = GraphDualModel([n + 1, n], True)
+    agent = MCTSAgent(model, MemorySimple(0), search_depth=args.search)
+    save_path = Path("results") / f"{n}_{n}_{threshold}_weights.h5"
+    if save_path.exists():
         model.load_state_dict(torch.load(save_path, weights_only=True))
+    if args.train:
+        save_path.parent.mkdir(exist_ok=True)
 
-    # Run on diff matrices
-
-    for i in tqdm(range(train_iters)):
-
-        # print(f"Started Iteration {i}")
-        matrix = np.random.random((n, m))
-        matrix[matrix > sparsity] = 0
-        # print(f"Matrix -")
-        # print(matrix)
-
+    for _ in tqdm(range(args.iterations)):
+        matrix = np.random.random((n, n))
+        # Preserve the original training and evaluation thresholds.
+        matrix[matrix > threshold] = 0
         train_step(matrix, save_path, agent, train_model=args.train)
+        agent.memory.clear()
 
     if args.dataset == "base":
         count = 0
-        for i in range(test_iters):
-            # print(f"Started test Iteration {i}")
-            matrix = np.random.random((n, m))
-            matrix[matrix < sparsity] = 0
-            # print(f"Matrix -")
-            # print(matrix)
-            # if matrix.shape[0] != n:
-            #     fin_mat = np.eye(n)
-            #     fin_mat[n-1-matrix.shape[0]:n, n-1-matrix.shape[0]:n] = matrix
-            #     matrix = fin_mat
-
+        for _ in range(test_iters):
+            matrix = np.random.random((n, n))
+            matrix[matrix < threshold] = 0
             diff = test_step_base(matrix, agent)
-            print('Test Diff (higher better)', diff)
-            # P_mat = np.eye(n, m)
-            # test_step_special(matrix, P_mat, agent)
-            if diff >= 0:
-                count += 1
-        print(f"Better in {count}/{test_iters}")
+            print("Test difference (higher is better)", diff)
+            count += int(diff >= 0)
+        print(f"Matched or improved in {count}/{test_iters}")
     elif args.dataset == "colmd":
-        # test_folder = f'test/test_set_colmd_{n}_{n}_{sparsity}/'
-        test_folder = 'create_test/test_set_colmd'
-        for file in os.scandir(test_folder):
-            # print(file)
-            data = sio.loadmat(file)
-            matrix = data['S'].toarray()
-            P_mat_arr = data['P']
-
-            P_mat = []
-            for num in P_mat_arr[0]:
-                arr = [0 for i in range(matrix.shape[0])]
-                arr[int(num)-1] = 1
-                P_mat.append(arr)
-            P_mat = np.array(P_mat).T
-
-            if matrix.shape[0] != n:
-                fin_mat = np.eye(n)
-                fin_mat[n-matrix.shape[0]:n, n-matrix.shape[0]:n] = matrix
-                matrix = fin_mat
-                P_mat_temp = np.eye(n)
-                P_mat_temp[n-P_mat.shape[0]:n, n-P_mat.shape[0]:n] = P_mat
-                P_mat = P_mat_temp
-                # print(P_mat.shape)
-
-            # print(P_mat, matrix)
-
-            # print(matrix, P_mat)
-            print("File ", file)
-            test_step_colmd(matrix, P_mat, agent)
-            print("=========================")
-
-    elif args.dataset == "export":
-        os.makedirs(export_dir, exist_ok=True)
-
-        for i in range(test_iters):
-            export_path = os.path.join(export_dir, f"{i}.mat")
-            matrix = np.random.random((n, m))
-            matrix[matrix < sparsity] = 0
-
-            i_lower = np.tril_indices(n, -1)
-            matrix[i_lower] = matrix.T[i_lower]
-
-            P = test_step_export(
-                matrix, agent)
-            print(np.count_nonzero(matrix), "()()")
-            sio.savemat(
-                export_path, {'matrix': csc_matrix(matrix), 'P_mcts': P})
-
-    elif args.dataset == "mmexport":
-        os.makedirs(export_dir, exist_ok=True)
-
-        test_folder = f'./suite_sparse/'
-        for file in os.scandir(test_folder):
-            export_path = os.path.join(export_dir, file.name)
-            # print(file)
-            try:
-                data = sio.loadmat(file)
-            except:
-                print(file.name)
+        for path in sorted(Path("create_test/test_set_colmd").glob("*.mat")):
+            data = sio.loadmat(path, spmatrix=True)
+            if structural_rank(data["S"]) < data["S"].shape[0]:
+                print(f"Skipping structurally singular matrix {path.name}")
                 continue
-            # print(data['Problem'][0][0])
-            # for element in data['Problem'][0][0]:
-            #     if element.shape[0] > 2:
-            #         matrix = element
-            if data['Problem'][0][0][1].dtype == np.float64:
-                matrix = data['Problem'][0][0][1]
-            else:
-                matrix = data['Problem'][0][0][2]
-            # print(matrix)
-            matrix = matrix.toarray()
-            if matrix.shape[0] != n:
-                fin_mat = np.eye(n)
-                fin_mat[n-matrix.shape[0]:n, n-matrix.shape[0]:n] = matrix
-                matrix = fin_mat
+            matrix = pad_matrix(data["S"].toarray(), n)
+            columns = data["P"].ravel().astype(int) - 1
+            permutation = pad_matrix(np.eye(len(columns))[:, columns], n)
+            print(path.name)
+            test_step_colmd(matrix, permutation, agent)
+            agent.memory.clear()
+    else:
+        output = Path("outputs_mcts_suite_sparse")
+        output.mkdir(exist_ok=True)
+        if args.dataset == "export":
+            for i in range(test_iters):
+                matrix = np.random.random((n, n))
+                matrix[matrix < threshold] = 0
+                lower = np.tril_indices(n, -1)
+                matrix[lower] = matrix.T[lower]
+                export_matrix(output / f"{i}.mat", matrix, agent)
+        else:
+            paths = sorted(Path("suite_sparse").glob("*.mat"))
+            if not paths:
+                parser.error("Place SuiteSparse .mat files in suite_sparse/ before running mmexport")
+            for path in paths:
+                problem = sio.loadmat(path, spmatrix=True)["Problem"][0, 0]
+                matrix = pad_matrix(problem["A"].toarray(), n)
+                export_matrix(output / path.name, matrix, agent)
 
-            # i_lower = np.tril_indices(n, -1)
-            # matrix[i_lower] = matrix.T[i_lower]
 
-            P = test_step_export(matrix, agent)
-            print(np.count_nonzero(matrix), "()()")
-            sio.savemat(
-                export_path, {'matrix': csc_matrix(matrix), 'P_mcts': P})
+if __name__ == "__main__":
+    main()

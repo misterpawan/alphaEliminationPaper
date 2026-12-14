@@ -1,12 +1,9 @@
-from copy import copy, deepcopy
-import os
+from time import perf_counter
 
 import numpy as np
-import tqdm
 import torch
 from scipy.sparse.linalg import splu
 from scipy.sparse import csc_matrix
-import time as time_lib
 
 from .metas import CombinerAgent
 from .environment.env import step
@@ -14,24 +11,11 @@ from .environment.state import MatrixState
 
 
 def train_step(matrix, save_path, agent=CombinerAgent, *, train_model=True):
-    # os.makedirs("./test/test_results", exist_ok=True)
     state = MatrixState(matrix)
-    # solution_start, solution_moments = np.array(state.node_to_qubit), []
-    # progress_bar = tqdm.tqdm(total=len(list(circuit.cirq.all_operations())))
 
-    #     np.full(len(state.device.edges), False), state)
-    # progress_bar.update(len(debugging_output.cnots))
-    # solution_moments.append(debugging_output)
-    # progress_bar.set_description(episode_name)
-
-    for time in range(1, min(state.dimensions[0], state.dimensions[1])):
-        # print(f"Time Step {time} of MCTS")
-
+    for _ in range(1, min(state.dimensions)):
         action = agent.act(state)
-        # print("Action at step -", action)
-        next_state, reward, done, debugging_output = step(action, state)
-        state = next_state
-        # print(state.matrix)
+        state, _, done, _ = step(action, state)
 
         if done:
             if train_model:
@@ -44,100 +28,57 @@ def train_step(matrix, save_path, agent=CombinerAgent, *, train_model=True):
 
 
 def test_step_base(matrix, agent=CombinerAgent):
-    state_naive = MatrixState(deepcopy(matrix))
+    """Compare the policy with choosing the first available pivot."""
+    naive = MatrixState(matrix.copy())
     state = MatrixState(matrix)
-    num_actions = min(state.dimensions[0], state.dimensions[1])
-
-    for time in range(1, num_actions):
-
-        action = agent.act_test(state)
-        next_state, reward, done, debugging_output = step(action, state)
-        state = next_state
-
-        naive_action = np.zeros(num_actions)
-        if not np.any(state_naive.get_action_mask()):
-            naive_action[time-1] = 1
-        else:
-            naive_action[np.where(state_naive.get_action_mask())[0][0]] = 1
-        next_state, _, _, _ = step(naive_action, state_naive)
-        state_naive = next_state
-
+    for _ in range(1, min(state.dimensions)):
+        state, _, done, _ = step(agent.act_test(state), state)
+        # argmax takes the first True entry, including the empty-column fallback.
+        naive, _, _, _ = step(naive.get_action_mask(), naive)
         if done:
             break
 
-    print(np.count_nonzero(state_naive.matrix)
-          - np.count_nonzero(state.matrix))
+    return np.count_nonzero(naive.matrix) - np.count_nonzero(state.matrix)
 
-    return np.count_nonzero(state_naive.matrix) - np.count_nonzero(state.matrix)
+
+def _pivot_order(matrix, agent):
+    """Track row indices while the agent eliminates successive columns."""
+    state = MatrixState(matrix)
+    order = np.arange(matrix.shape[0])
+    for row in range(min(matrix.shape) - 1):
+        action = agent.act(state)
+        state, _, done, _ = step(action, state)
+        pivot = np.argmax(action)
+        order[[row, pivot]] = order[[pivot, row]]
+        if done:
+            break
+    return order, state
+
+
+def factorize(matrix, *, mcts=False):
+    """Keep the supplied column order and use the original MCTS pivot settings."""
+    options = dict(diag_pivot_thresh=0, options={"SymmetricMode": True}) if mcts else {}
+    return splu(csc_matrix(matrix), permc_spec="NATURAL", **options)
 
 
 def test_step_colmd(matrix, P, agent=CombinerAgent):
-    # os.makedirs("./test/test_results", exist_ok=True)
-    state_naive = MatrixState(deepcopy(matrix))
-    state = MatrixState(matrix)
-    num_actions = min(state.dimensions[0], state.dimensions[1])
+    start = perf_counter()
+    order, state = _pivot_order(matrix, agent)
+    print(f"Time taken: {perf_counter() - start:.6f} s")
 
-    P_mcts = np.eye(state.dimensions[0], state.dimensions[1])
-    start_time = time_lib.time()
+    for name, factors in (
+        ("ColAMD", factorize(matrix @ P)),
+        ("MCTS", factorize(matrix[order], mcts=True)),
+        ("Naive", factorize(matrix)),
+    ):
+        left, right = factors.L.count_nonzero(), factors.U.count_nonzero()
+        print(name, "-", left, right, left + right)
 
-    for time in range(1, num_actions):
-
-        action = agent.act(state)
-
-        next_state, reward, done, debugging_output = step(action, state)
-        state = next_state
-
-        chosen_act = np.argmax(action)
-        P_mcts[[time-1, chosen_act]] = P_mcts[[chosen_act, time-1]]
-
-        if done:
-            break
-
-    end_time = time_lib.time()
-    print(f"Time taken: {(end_time-start_time)/1000} s")
-
-    slu1 = splu(csc_matrix(np.matmul(matrix, P)), permc_spec="NATURAL")
-    # slu1 = splu(csc_matrix(matrix))
-
-    slu2 = splu(csc_matrix(np.matmul(P_mcts, matrix)), permc_spec="NATURAL",
-                diag_pivot_thresh=0, options={"SymmetricMode": True})
-
-    slu3 = splu(csc_matrix(matrix), permc_spec="NATURAL")
-
-    print("Special - ", csc_matrix.count_nonzero(slu1.L), csc_matrix.count_nonzero(slu1.U),
-          csc_matrix.count_nonzero(slu1.L) + csc_matrix.count_nonzero(slu1.U))
-    print("MCTS - ", csc_matrix.count_nonzero(slu2.L), csc_matrix.count_nonzero(slu2.U),
-          csc_matrix.count_nonzero(slu2.L) + csc_matrix.count_nonzero(slu2.U))
-    print("Naive - ", csc_matrix.count_nonzero(slu3.L), csc_matrix.count_nonzero(slu3.U),
-          csc_matrix.count_nonzero(slu3.L) + csc_matrix.count_nonzero(slu3.U))
-
-    if np.count_nonzero(state_naive.matrix) > np.count_nonzero(state.matrix):
-        return True
-    else:
-        return False
+    return np.count_nonzero(matrix) > np.count_nonzero(state.matrix)
 
 
 def test_step_export(matrix, agent=CombinerAgent):
-    state = MatrixState(matrix)
-    num_actions = min(state.dimensions[0], state.dimensions[1])
-
-    P_mcts = np.eye(state.dimensions[0], state.dimensions[1])
-    start_time = time_lib.time()
-
-    for time in range(1, num_actions):
-
-        action = agent.act(state)
-
-        next_state, reward, done, debugging_output = step(action, state)
-        state = next_state
-
-        chosen_act = np.argmax(action)
-        P_mcts[[time-1, chosen_act]] = P_mcts[[chosen_act, time-1]]
-
-        if done:
-            break
-
-    end_time = time_lib.time()
-    print(f"Time taken: {(end_time-start_time)/1000} s")
-
-    return csc_matrix(P_mcts)
+    """Return a sparse permutation P such that P @ matrix follows the search order."""
+    order, _ = _pivot_order(matrix, agent)
+    n = len(order)
+    return csc_matrix((np.ones(n), (np.arange(n), order)), shape=(n, n))

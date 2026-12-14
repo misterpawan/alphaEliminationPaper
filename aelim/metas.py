@@ -53,10 +53,8 @@ class CombinerAgent(abc.ABC):
         """
         Sets up the state and the model for the agent
         :param model: The neural network for deciding each step
-        :param device: The device on which to compile
         """
         self.model = model
-        # self.device = device
 
     @abc.abstractmethod
     def act(self, state):
@@ -64,7 +62,7 @@ class CombinerAgent(abc.ABC):
         Chooses an action to perform in the environment and returns it
         (i.e. does not alter environment state)
         :param state: the state of the environment
-        :return: np.array of shape (len(device),), the chosen action mask after annealing
+        :return: a one-hot vector selecting the pivot row
         """
 
     @abc.abstractmethod

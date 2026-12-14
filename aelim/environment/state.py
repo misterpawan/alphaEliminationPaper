@@ -5,76 +5,39 @@ from copy import deepcopy
 
 
 class MatrixState:
-    """
-    Represents the State of the system when transforming a circuit. This holds the reference
-    copy of the environment and the state of the transformation (even within a step).
-
-    :param node_to_qubit: The mapping array, tau
-    """
+    """Matrix and current pivot row during Gaussian elimination."""
 
     def __init__(self, matrix, row=0):
-        """
-        Gets the state the DQN starts on. Randomly initializes the mapping if not specified
-        otherwise, and sets the progress to 0 and gets the first gates to be scheduled.
-        :return: list, [(n1, n2) next gates we can schedule]
-        """
         self.matrix = matrix
         self.dimensions = matrix.shape
         self.elim_row = row
         self.done = False
-        # The state must have access to the overall environment
-        # self.circuit = circuit
-        # self.device = device
-        # assert len(circuit) == len(
-        #     device), "All qubits on target device or not used, or too many are used"
-        # The starting state should be setup right
-        # self._node_to_qubit = self.device.allocate(self.circuit) \
-        #     if node_to_qubit is None else node_to_qubit
-        # self._qubit_targets = np.array([targets[0] if len(targets) > 0 else -1 for targets in self.circuit.circuit]) \
-        #     if qubit_targets is None else qubit_targets
-        # self._circuit_progress = np.zeros(len(self.circuit), dtype=np.int) \
-        #     if circuit_progress is None else circuit_progress
-        # self._locked_edges = np.zeros(len(self.device.edges), dtype=np.int) \
-        #     if locked_edges is None else locked_edges
 
     def execute_elimination(self, index):
-        # print(self.matrix, self.elim_row, index)
-        self.matrix[[self.elim_row, index]
-                    ] = self.matrix[[index, self.elim_row]]
-        # prev_nonzeros = np.count_nonzero(self.matrix)
-        if self.matrix[self.elim_row, self.elim_row] != 0:
-            for i in range(self.elim_row+1, self.dimensions[0]):
-                if self.matrix[i][self.elim_row] != 0:
-                    self.matrix[i] -= self.matrix[self.elim_row] * \
-                        self.matrix[i][self.elim_row] / \
-                        self.matrix[self.elim_row][self.elim_row]
+        row = self.elim_row
+        self.matrix[[row, index]] = self.matrix[[index, row]]
+        if self.matrix[row, row] != 0:
+            for i in range(row + 1, self.dimensions[0]):
+                if self.matrix[i, row] != 0:
+                    self.matrix[i] -= self.matrix[row] * self.matrix[i, row] / self.matrix[row, row]
         self.matrix[np.abs(self.matrix) < 1e-10] = 0
-        # final_nonzeros = np.count_nonzero(self.matrix)
         self.elim_row += 1
 
     def get_action_mask(self):
-        a = np.array(
-            [not (i < self.elim_row or (self.matrix[i, self.elim_row] == 0)) for i in range(self.dimensions[0])])
-        if not any(a):
-            a[self.elim_row] = 1
-        return a
+        mask = self.matrix[:, self.elim_row] != 0
+        mask[:self.elim_row] = False
+        if not mask.any():
+            mask[self.elim_row] = True
+        return mask
 
     def is_done(self):
-        """
-        Returns True iff each qubit has completed all of its interactions
-        :return: bool, True if the entire circuit is executed
-        """
+        """Return whether elimination has finished or stopped after an invalid pivot."""
         return self.elim_row >= (self.dimensions[0] - 1) or self.done
 
     # Other utility functions and properties
 
     def __copy__(self):
-        """
-        Makes a copy, keeping the reference to the same environment, but
-        instantiating the rest of the state again.
-
-        :return: State, a copy of the original, but independent of the first one, except env
-        """
+        """Copy the pivot position while sharing the underlying matrix."""
         return MatrixState(self.matrix, self.elim_row)
 
     # noinspection PyProtectedMember

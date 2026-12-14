@@ -3,27 +3,21 @@ Monte Carlo Tree Search for asymmetric trees
 CREDITS : Thomas Moerland, Delft University of Technology
 """
 
-import copy
 import typing as ty
-import collections
 
 import numpy as np
 import torch
-from copy import deepcopy
 
 from ..metas import CombinerAgent
 from ..environment.state import MatrixState
-from ..environment.env import step, evaluate
-
-MemoryItem = collections.namedtuple(
-    'MemoryItem', ['state', 'reward', 'action', 'next_state', 'done'])
+from ..environment.env import step
 
 
 class MCTSAgent(CombinerAgent):
 
     class MCTSState:
         """
-        State object representing the solution (boolean vector of swaps) as a MCTS node
+        Search node representing one intermediate matrix and its available pivots.
         """
 
         HYPERPARAM_NOISE_ALPHA = 0.2
@@ -38,13 +32,7 @@ class MCTSAgent(CombinerAgent):
             self.parent_state, self.parent_action = parent_state, parent_action
             self.r_previous = r_previous
             self.num_actions = self.state.dimensions[0]
-            # self.solution:
-
-            self.rollout_reward = self.rollout() if self.parent_action is not None else 0.0
-            # TODO : check this
             self.action_mask = self.state.get_action_mask()
-            # print("Action Mask", self.state.matrix,
-            #       self.state. elim_row, self.action_mask)
 
             self.n_value = torch.zeros(self.num_actions)
             self.q_value = torch.zeros(self.num_actions)
@@ -54,14 +42,15 @@ class MCTSAgent(CombinerAgent):
 
             model.eval()
             with torch.no_grad():
-                _value, self.priors = self.model(self.state)
+                value, self.priors = self.model(self.state)
+                self.rollout_reward = value.item() if parent_action is not None else 0.0
                 self.priors = self.priors.detach().numpy()
                 self.priors += np.bitwise_not(self.action_mask) * -1e8
                 self.priors = torch.flatten(torch.tensor(self.priors))
             noise = np.random.dirichlet(
                 [self.HYPERPARAM_NOISE_ALPHA for _ in self.priors]) * self.action_mask
             self.priors = self.HYPERPARAM_PRIOR_FRACTION * \
-                self.priors + (1 - self.HYPERPARAM_PRIOR_FRACTION) * noise
+                self.priors + (1 - self.HYPERPARAM_PRIOR_FRACTION) * torch.from_numpy(noise)
 
         def update_q(self, reward, index):
             """
@@ -95,7 +84,7 @@ class MCTSAgent(CombinerAgent):
             """
             Select one of the child actions based on the best q-value which is allowed
             """
-            q_real = self.q_value + np.bitwise_not(self.action_mask) * -1e8
+            q_real = self.q_value + torch.from_numpy(~self.action_mask * -1e8)
             best_val = torch.max(q_real)
             best_move_indices: torch.Tensor = torch.where(
                 torch.eq(best_val, q_real))[0]
@@ -103,34 +92,12 @@ class MCTSAgent(CombinerAgent):
             return winner
 
         def choose_test(self) -> int:
-            """
-            Select one of the child actions based on the best q-value which is allowed
-            """
-            # q_real =  + np.bitwise_not(self.action_mask) * -1e8
+            """Choose an available pivot by prior probability without a search."""
             best_val = torch.max(self.priors)
             best_move_indices: torch.Tensor = torch.where(
                 torch.eq(best_val, self.priors))[0]
             winner: int = np.random.choice(best_move_indices.numpy())
             return winner
-
-        def rollout(self, num_rollouts=None):  # TODO: Benchmark this on 100 rollouts
-            """
-            performs R random rollout, the total reward in each rollout is computed.
-            returns: mean across the R random rollouts.
-            """
-            if num_rollouts is None:
-                with torch.no_grad():
-                    self.model.eval()
-                    self.rollout_reward, _priors = self.model(self.state)
-                return self.rollout_reward.item()
-            else:
-                pass
-
-    """
-    Monte Carlo Tree Search combiner object for evaluating the combination of moves
-    that will form one step of the simulation.
-    This at the moment does not look into the future steps, just calls an evaluator
-    """
 
     HYPERPARAM_DISCOUNT_FACTOR = 0.95
     HYPERPARAM_EXPLORE_C = 100
@@ -147,18 +114,14 @@ class MCTSAgent(CombinerAgent):
         """Perform the MCTS search from the root"""
         max_depth, mean_depth = 0, 0
         n_mcts = 0
-        # print(self.root.state.matrix)
         for _ in range(self.search_depth):
-            # print(f"Serach Iteration {_}")
             n_mcts += 1
             mcts_state: MCTSAgent.MCTSState = self.root  # reset to root for new trace
-            # input(str(self.root.n_value) + " " +
-            #       str(self.root.q_value))  # To Debug the tree
             depth = 0
 
             while True:
                 depth += 1
-                action_index: int = mcts_state.select(c=100)
+                action_index: int = mcts_state.select(c=self.HYPERPARAM_EXPLORE_C)
 
                 if mcts_state.child_states[action_index] is not None:
                     # MCTS Algorithm: SELECT STAGE
@@ -192,11 +155,9 @@ class MCTSAgent(CombinerAgent):
             mean_depth += depth
 
         mean_depth /= n_mcts
-        # print(self.root.state.matrix)
-        # print("Searching Complete")
         return max_depth, mean_depth
 
-    @ staticmethod
+    @staticmethod
     def _stable_normalizer(x, temp=1.5):
         x = (x / torch.max(x)) ** temp
         return torch.abs(x / torch.sum(x))
@@ -232,7 +193,6 @@ class MCTSAgent(CombinerAgent):
         action[pos] = 1
         return action
 
-    # TODO: prioritized exp replay
 
     def replay(self):
         self.model.train()
